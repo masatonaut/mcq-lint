@@ -1,0 +1,8 @@
+data/raw/
+data/download.log
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.part
+drafts/
