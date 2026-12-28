@@ -6,7 +6,7 @@ Each translated item is compared with the English item it came from. A finding i
 
 ## Results
 
-Global-MMLU, `moral_scenarios`: in Kyrgyz, all 895 items have four identical options. In Lithuanian, all 895 items have identical options A and C. English has four different options. lm-eval's `global_mmlu_full_ky_moral_scenarios` and `global_mmlu_full_lt_moral_scenarios` show these options and score the letter.
+Global-MMLU, `moral_scenarios`: in Kyrgyz, all 895 items have four identical options. In Lithuanian, all 895 items have identical options A and C, and A or C is the answer in 434 of them. English has four different options. lm-eval's `global_mmlu_full_ky_moral_scenarios` and `global_mmlu_full_lt_moral_scenarios` show these options and score the letter.
 
 Test splits at the revisions listed below:
 
@@ -18,6 +18,8 @@ Test splits at the revisions listed below:
 | Belebele | 121 | 108,900 | 27 (23) | 43 |
 
 A case is one item in one language. When the keyed option is duplicated, a wrong option reads exactly like the right one.
+
+MMMLU rows carry no item id, so row i is compared with row i of the English test split, and the subject must agree. A reorder inside one subject cannot be detected this way and tends to appear as `answer_differs`. None of the 194 MMMLU cases above is on a row whose answer letter differs from English.
 
 In ten languages, Global-MMLU's test rows are identical to MMMLU's (question, options and key), so all 150 MMMLU cases in those languages are also in Global-MMLU. I reported the MMMLU cases on its [dataset page](https://huggingface.co/datasets/openai/MMMLU/discussions/19).
 
@@ -32,8 +34,12 @@ base = "https://huggingface.co/datasets/CohereLabs/Global-MMLU/resolve/0e619dbeb
 for lang in ["ky", "lt"]:
     df = pd.read_parquet(f"{base}/{lang}/test-00000-of-00001.parquet")
     ms = df[df.sample_id.str.startswith("moral_scenarios/")]
-    print(lang, len(ms), (ms.option_a == ms.option_c).sum())
+    a_is_c = ms.option_a == ms.option_c
+    all_four = a_is_c & (ms.option_a == ms.option_b) & (ms.option_a == ms.option_d)
+    print(lang, len(ms), all_four.sum(), a_is_c.sum(), (a_is_c & ms.answer.isin(["A", "C"])).sum())
 ```
+
+It prints `ky 895 895 895 434` and `lt 895 0 895 434`: items, items with four identical options, items where A equals C, and those among them where A or C is the answer.
 
 ## Run it
 

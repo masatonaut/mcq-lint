@@ -74,15 +74,24 @@ def read_mmlu_english(path: Path) -> list[Item]:
 
 
 def read_mmmlu(path: Path, english: list[Item]) -> list[Item]:
-    """MMMLU rows carry no id; row i translates row i of the English test split."""
+    """MMMLU rows carry no id; row i translates row i of the English test split.
+
+    The Subject column must agree with the English subject. A reorder inside one
+    subject cannot be seen this way; such rows tend to show up as answer_differs.
+    """
     with path.open(encoding="utf-8-sig", newline="") as handle:
         rows = list(csv.DictReader(handle))
     if len(rows) != len(english):
         raise ValueError(f"{path.name}: {len(rows)} rows, English has {len(english)}")
-    return [
-        Item(source.id, row["Question"], tuple(row[c] for c in OPTIONS), key_position(row["Answer"]))
-        for row, source in zip(rows, english)
-    ]
+    items = []
+    for number, (row, source) in enumerate(zip(rows, english)):
+        # Some files keep the file name in Subject, such as "anatomy_test.csv_YO-NG.csv".
+        subject, expected = row["Subject"].split("_test")[0], source.id.split("/")[0]
+        if subject != expected:
+            raise ValueError(f"{path.name} row {number}: subject {subject}, English has {expected}")
+        items.append(Item(source.id, row["Question"], tuple(row[c] for c in OPTIONS),
+                          key_position(row["Answer"])))
+    return items
 
 
 def read_jsonl(path: Path) -> list[Item]:
