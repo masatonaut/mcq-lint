@@ -19,7 +19,7 @@ Test splits at the revisions listed below:
 
 A case is one item in one language. When the keyed option is duplicated, a wrong option reads exactly like the right one.
 
-MMMLU rows carry no item id, so row i is compared with row i of the English test split, and the subject must agree. A reorder inside one subject cannot be detected this way and tends to appear as `answer_differs`. None of the 194 MMMLU cases above is on a row whose answer letter differs from English.
+MMMLU rows carry no item id, so row i is compared with row i of the English test split, and the subject must agree. A reorder inside one subject cannot be detected this way and tends to appear as `answer_differs`. None of the 194 MMMLU cases above is on a row whose answer letter differs from English. Without Chinese and Korean, where many rows carry an answer letter that differs from English, the counts are 173 cases, 153 questions and 12 languages.
 
 In ten languages, Global-MMLU's test rows are identical to MMMLU's (question, options and key), so all 150 MMMLU cases in those languages are also in Global-MMLU. I reported the MMMLU cases on its [dataset page](https://huggingface.co/datasets/openai/MMMLU/discussions/19).
 
