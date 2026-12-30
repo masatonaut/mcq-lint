@@ -28,6 +28,7 @@ SOURCES = {
     "mmlu-prox": [("li-lab/MMLU-ProX", "8e6106a6c6ce1c5027e66cc338143cf997b2aa09", test_parquet)],
     "belebele": [("facebook/belebele", "c8e56b6fb6e58e7000e648ffb8828375ac7c059b",
                   lambda p: p.startswith("data/") and p.endswith(".jsonl"))],
+    "jmmlu": [("nlp-waseda/JMMLU", "3637b25e444ccfdcde4d23a783cbe8e674faa01b", lambda p: p == "JMMLU.zip")],
     "mmmlu": [
         ("openai/MMMLU", "325a01dc3e173cac1578df94120499aaca2e2504",
          lambda p: p.startswith("test/mmlu_") and p.endswith(".csv")),

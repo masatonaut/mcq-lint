@@ -1,7 +1,9 @@
 """Read each benchmark into {item id: Item}. One language is the English reference."""
 
 import csv
+import io
 import json
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -94,6 +96,23 @@ def read_mmmlu(path: Path, english: list[Item]) -> list[Item]:
     return items
 
 
+def read_jmmlu(path: Path) -> list[Item]:
+    """JMMLU.zip: one CSV per subject. The id is subject/row, counting rows from 1."""
+    items = []
+    with zipfile.ZipFile(path) as archive:
+        for name in sorted(archive.namelist()):
+            if not (name.startswith("JMMLU/test/") and name.endswith(".csv")):
+                continue
+            subject = name.rsplit("/", 1)[1].removesuffix(".csv")
+            with io.TextIOWrapper(archive.open(name), encoding="utf-8-sig", newline="") as handle:
+                items += [
+                    Item(f"{subject}/{number}", text(row["question"]),
+                         tuple(text(row[c]) for c in OPTIONS), key_position(row["answer"]))
+                    for number, row in enumerate(csv.DictReader(handle), 1)
+                ]
+    return items
+
+
 def read_jsonl(path: Path) -> list[Item]:
     """One object per line: id, question, options (list), answer (position), context (optional)."""
     items = []
@@ -121,6 +140,10 @@ BENCHMARKS = {
     "belebele": Benchmark("eng_Latn", "data/*.jsonl", lambda p: p.stem, read_belebele),
     "mmmlu": Benchmark("en", "test/mmlu_*.csv", lambda p: p.stem.removeprefix("mmlu_"), read_mmmlu),
 }
+
+
+# Benchmarks that carry no English ids: (file under raw, reader).
+ALONE = {"jmmlu": ("jmmlu/JMMLU.zip", read_jmmlu)}
 
 
 def load(name: str, raw: Path):

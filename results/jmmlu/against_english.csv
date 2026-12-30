@@ -1,0 +1,28 @@
+id,options,key,keyed,english_id,in_english
+anatomy/111,B C,A,0,anatomy/test/113,differs_in_english
+astronomy/124,C D,D,1,astronomy/test/126,differs_in_english
+business_ethics/2,A B,D,0,business_ethics/test/2,same_in_english
+conceptual_physics/47,A B,B,1,conceptual_physics/test/47,differs_in_english
+electrical_engineering/21,A C,B,0,electrical_engineering/test/21,same_in_english
+elementary_mathematics/113,A B,A,1,elementary_mathematics/test/113,same_in_english
+formal_logic/62,B C,D,0,formal_logic/test/62,differs_in_english
+global_facts/51,B C,B,1,global_facts/test/51,differs_in_english
+high_school_chemistry/139,A D,B,0,high_school_chemistry/test/140,same_in_english
+high_school_mathematics/79,A B C D,B,1,high_school_mathematics/test/79,differs_in_english
+high_school_microeconomics/39,A C,A,1,high_school_microeconomics/test/39,differs_in_english
+high_school_physics/99,A B,C,0,high_school_physics/test/99,same_in_english
+human_sexuality/87,C D,A,0,human_sexuality/test/87,differs_in_english
+international_law/51,A B,A,1,international_law/test/51,same_in_english
+japanese_civics/115,B D,A,0,,written_in_japanese
+japanese_geography/19,C D,B,0,,written_in_japanese
+marketing/60,B C,C,1,marketing/test/60,differs_in_english
+moral_disputes/116,B C,A,0,moral_disputes/test/118,differs_in_english
+moral_disputes/128,B C,B,1,moral_disputes/test/130,differs_in_english
+philosophy/30,A C,A,1,philosophy/test/30,differs_in_english
+professional_medicine/5,C D,A,0,professional_medicine/test/5,differs_in_english
+professional_psychology/10,B D,B,1,professional_psychology/test/10,differs_in_english
+professional_psychology/60,A D,C,0,professional_psychology/test/60,differs_in_english
+public_relations/85,C D,B,0,public_relations/test/85,same_in_english
+virology/10,B C,C,1,virology/test/10,differs_in_english
+world_history/106,C D,B,0,,written_in_japanese
+world_religions/130,B D,D,1,world_religions/test/131,differs_in_english

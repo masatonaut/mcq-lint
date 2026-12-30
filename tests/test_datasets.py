@@ -29,3 +29,15 @@ def test_mmmlu_file_out_of_order_is_rejected(tmp_path):
     write(path, ["virology", "anatomy"])
     with pytest.raises(ValueError, match="row 0"):
         read_mmmlu(path, ENGLISH)
+
+
+def test_jmmlu_ids_count_rows_from_one(tmp_path):
+    import zipfile
+
+    from mcqlint.datasets import read_jmmlu
+
+    path = tmp_path / "JMMLU.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("JMMLU/test/anatomy.csv", "question,A,B,C,D,answer\nq1,a,b,c,d,B\nq2,a,a,c,d,A\n")
+        archive.writestr("__MACOSX/JMMLU/test/._anatomy.csv", "junk")
+    assert [(item.id, item.answer) for item in read_jmmlu(path)] == [("anatomy/1", 1), ("anatomy/2", 0)]

@@ -19,6 +19,15 @@ CHECKS = (
     "question_in_english",
 )
 
+# The checks that work without an English source.
+ALONE_CHECKS = (
+    "keyed_option_duplicated",
+    "other_options_duplicated",
+    "answer_missing",
+    "empty_field",
+    "replacement_character",
+)
+
 # Code and equations often stay the same in every language.
 CODE_OR_MATH = re.compile(r"\\[a-zA-Z]+|←|[{};=]|\w\(")
 
@@ -98,6 +107,33 @@ def check_item(english: Item, translated: Item) -> list[tuple[str, list[int]]]:
         found.append(("replacement_character", []))
     if left_in_english(english, translated):
         found.append(("question_in_english", []))
+    return found
+
+
+def shown_twice(item: Item) -> list[tuple[int, int]]:
+    """Option positions that read the same, when there is no source to compare with."""
+    shown = [normalize(option) for option in item.options]
+    return [(i, j) for i in range(len(shown)) for j in range(i + 1, len(shown))
+            if shown[i] and shown[i] == shown[j]]
+
+
+def check_alone(item: Item) -> list[tuple[str, list[int]]]:
+    """The checks that need only the item itself. Same result shape as check_item."""
+    found: list[tuple[str, list[int]]] = []
+    pairs = shown_twice(item)
+    keyed = {i for pair in pairs if item.answer in pair for i in pair}
+    if keyed:
+        found.append(("keyed_option_duplicated", sorted(keyed)))
+    others = {i for pair in pairs if item.answer not in pair for i in pair} - keyed
+    if others:
+        found.append(("other_options_duplicated", sorted(others)))
+    if not 0 <= item.answer < len(item.options):
+        found.append(("answer_missing", []))
+    empty = [i for i, option in enumerate(item.options) if not option.strip()]
+    if empty or not item.question.strip():
+        found.append(("empty_field", empty))
+    if "\ufffd" in "".join((item.question, item.context, *item.options)):
+        found.append(("replacement_character", []))
     return found
 
 

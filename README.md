@@ -2,7 +2,7 @@
 
 Mechanical checks for translated multiple-choice benchmarks.
 
-Each translated item is compared with the English item it came from. A finding is a fact about the text (two options read the same, a field is empty), not a judgement of translation quality.
+Each translated item is compared with the English item it came from. A finding is a fact about the text (two options read the same, a field is empty), not a judgement of translation quality. Where a benchmark carries no English ids, the checks that need only the item itself still run.
 
 ## Results
 
@@ -41,6 +41,20 @@ for lang in ["ky", "lt"]:
 
 It prints `ky 895 895 895 434` and `lt 895 0 895 434`: items, items with four identical options, items where A equals C, and those among them where A or C is the answer.
 
+### JMMLU (Japanese)
+
+27 of 7,536 questions show the same option text twice. In 13 of them the keyed option is one of the two, so a model that picks the twin is marked wrong. The counts are the same in the Hugging Face zip and in the GitHub files at commit `762cbf19`.
+
+I matched the 27 to the English MMLU test split by hand:
+
+| English MMLU at the same options | Questions | Keyed option duplicated |
+| --- | ---: | ---: |
+| Differ, so the duplicate appears in Japanese | 17 | 11 |
+| Already identical | 7 | 2 |
+| No English source (subjects written in Japanese) | 3 | 0 |
+
+In one, `high_school_mathematics` row 79, all four options read `上午12时00分00秒`; the English options are four dates. Ids and option letters are in [results/jmmlu/against_english.csv](results/jmmlu/against_english.csv).
+
 ## Run it
 
 Python 3.10 or later.
@@ -50,15 +64,20 @@ pip install .
 python scripts/download.py global-mmlu
 mcq-lint run global-mmlu
 mcq-lint show global-mmlu ky moral_scenarios/test/854
+
+python scripts/download.py jmmlu
+mcq-lint run jmmlu
 ```
 
-The downloads are about 195 MB (Global-MMLU), 176 MB (MMLU-ProX), 225 MB (Belebele) and 129 MB (MMMLU with English MMLU).
+The downloads are about 195 MB (Global-MMLU), 176 MB (MMLU-ProX), 225 MB (Belebele) 129 MB (MMMLU with English MMLU) and 1 MB (JMMLU).
 
 To check your own translation, give one JSON object per line (`id`, `question`, `options`, `answer` as a position starting at 0, and optionally `context`) for both the translation and the English source:
 
 ```bash
 mcq-lint check translated.jsonl --reference english.jsonl
 ```
+
+Without `--reference`, only the checks that need no source run: duplicated options, a missing answer, empty fields and broken characters.
 
 Each run writes `results/<name>/findings.jsonl` (one finding per line, with the English and translated text involved) and `summary.csv` (counts per language).
 
@@ -74,6 +93,7 @@ Each run writes `results/<name>/findings.jsonl` (one finding per line, with the 
 | `replacement_character` | U+FFFD appears where English has none. |
 | `question_in_english` | A question of eight or more English words, without code or equations, is unchanged. |
 | `keyed_option_duplicated_in_english` | The English item already has the keyed option twice. |
+| `answer_missing` | Without a source only: the answer is not one of the options. |
 
 "Reads the same" means equal after Unicode NFKC and collapsing spaces. Case is kept, since `AA` and `aa` can be different answers.
 
@@ -81,6 +101,7 @@ Each run writes `results/<name>/findings.jsonl` (one finding per line, with the 
 
 - The counts are a lower bound. English options that differ only in case, punctuation or characters outside a to z are skipped.
 - Some pairs come from differences a language cannot easily express, such as word order or near synonyms. The item still cannot be answered as written.
+- NFKC also folds full-width forms and superscripts, so `x²` and `x2` read the same. Without a source, check a flagged math pair by eye.
 - The checks do not judge meaning. A wrong translation that stays distinct is not found.
 
 ## Data and licences
@@ -92,5 +113,6 @@ Each run writes `results/<name>/findings.jsonl` (one finding per line, with the 
 | [CohereLabs/Global-MMLU](https://huggingface.co/datasets/CohereLabs/Global-MMLU) | `0e619db` | Apache 2.0 |
 | [li-lab/MMLU-ProX](https://huggingface.co/datasets/li-lab/MMLU-ProX) | `8e6106a` | MIT |
 | [facebook/belebele](https://huggingface.co/datasets/facebook/belebele) | `c8e56b6` | CC BY-SA 4.0 |
+| [nlp-waseda/JMMLU](https://huggingface.co/datasets/nlp-waseda/JMMLU) | `3637b25` | CC BY-NC-ND 4.0 |
 
-The code is MIT licensed. Findings files quote the text involved under each dataset's licence; `results/belebele` is shared under CC BY-SA 4.0.
+The code is MIT licensed. Findings files quote the text involved under each dataset's licence; `results/belebele` is shared under CC BY-SA 4.0. `results/jmmlu` holds ids, letters and counts only, with no question text.

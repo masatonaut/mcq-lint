@@ -1,7 +1,8 @@
 """Command line.
 
     mcq-lint run global-mmlu [--languages ja ko]
-    mcq-lint check TRANSLATED.jsonl --reference ENGLISH.jsonl
+    mcq-lint run jmmlu
+    mcq-lint check TRANSLATED.jsonl [--reference ENGLISH.jsonl]
     mcq-lint show global-mmlu ja abstract_algebra/test/0
 """
 
@@ -11,7 +12,7 @@ import json
 from pathlib import Path
 
 from . import datasets
-from .checks import CHECKS, Item, check_item, keyed_duplicate_in_source
+from .checks import ALONE_CHECKS, CHECKS, Item, check_alone, check_item, keyed_duplicate_in_source
 
 SOURCE_CHECK = "keyed_option_duplicated_in_english"
 COLUMNS = ["language", "items", "missing", "not_in_english", "repeated_id", *CHECKS]
@@ -54,13 +55,33 @@ def compare(language: str, english: dict[str, Item], items: list[Item]) -> tuple
     return findings, counts
 
 
-def write(out: Path, findings: list[dict], rows: list[dict]) -> None:
+def alone(name: str, items: list[Item], out: Path) -> None:
+    """Checks that need no English source."""
+    findings = []
+    counts = dict.fromkeys(ALONE_CHECKS, 0)
+    for item in items:
+        for check, positions in check_alone(item):
+            counts[check] += 1
+            findings.append({
+                "id": item.id, "check": check,
+                "options": [datasets.LETTERS[i] for i in positions],
+                "key": datasets.LETTERS[item.answer] if item.answer >= 0 else "",
+                "text": [item.options[i] for i in positions] or [item.question],
+            })
+    write(out / name, findings, [counts | {"items": len(items)}], ["items", *ALONE_CHECKS])
+    print(f"{name}: {len(items):,} items, no English source")
+    for check in ALONE_CHECKS:
+        if counts[check]:
+            print(f"  {check}: {counts[check]}")
+
+
+def write(out: Path, findings: list[dict], rows: list[dict], columns: list[str] = COLUMNS) -> None:
     out.mkdir(parents=True, exist_ok=True)
     with (out / "findings.jsonl").open("w", encoding="utf-8") as handle:
         for finding in findings:
             handle.write(json.dumps(finding, ensure_ascii=False) + "\n")
     with (out / "summary.csv").open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=COLUMNS)
+        writer = csv.DictWriter(handle, fieldnames=columns)
         writer.writeheader()
         writer.writerows(rows)
 
@@ -118,12 +139,12 @@ def main(argv: list[str] | None = None) -> None:
     commands = parser.add_subparsers(dest="command", required=True)
 
     p = commands.add_parser("run", help="check a known benchmark")
-    p.add_argument("benchmark", choices=datasets.BENCHMARKS)
+    p.add_argument("benchmark", choices=[*datasets.BENCHMARKS, *datasets.ALONE])
     p.add_argument("--languages", nargs="*")
 
-    p = commands.add_parser("check", help="check your own translation (JSONL)")
+    p = commands.add_parser("check", help="check your own questions (JSONL)")
     p.add_argument("translated", type=Path)
-    p.add_argument("--reference", type=Path, required=True)
+    p.add_argument("--reference", type=Path, help="the English items, when you have them")
 
     p = commands.add_parser("show", help="print one item next to its English source")
     p.add_argument("benchmark", choices=datasets.BENCHMARKS)
@@ -131,10 +152,15 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("id")
 
     args = parser.parse_args(argv)
-    if args.command == "run":
+    if args.command == "run" and args.benchmark in datasets.ALONE:
+        file, read = datasets.ALONE[args.benchmark]
+        alone(args.benchmark, read(args.raw / file), args.out)
+    elif args.command == "run":
         run(args.benchmark, args.raw, args.out, args.languages)
     elif args.command == "show":
         show(args.benchmark, args.raw, args.language, args.id)
+    elif args.reference is None:
+        alone(args.translated.stem, datasets.read_jsonl(args.translated), args.out)
     else:
         english = by_id(datasets.read_jsonl(args.reference))[0]
         findings, counts = compare(args.translated.stem, english, datasets.read_jsonl(args.translated))

@@ -60,3 +60,12 @@ def test_untranslated_question_needs_a_long_english_sentence():
                 ("a", "b", "c", "d"), 0)
     assert names(code, code) == []
     assert names(ENGLISH, ENGLISH) == []
+
+
+def test_without_a_source_identical_options_are_reported_and_case_is_kept():
+    from mcqlint.checks import check_alone
+
+    item = Item("s/1", "q", ("BB", "Bb", " BB ", "bb"), 0)
+    assert check_alone(item) == [("keyed_option_duplicated", [0, 2])]
+    assert check_alone(Item("s/2", "q", ("x", "y", "y", "z"), 0)) == [("other_options_duplicated", [1, 2])]
+    assert check_alone(Item("s/3", "q", ("a", "b", "c", "d"), -1)) == [("answer_missing", [])]
