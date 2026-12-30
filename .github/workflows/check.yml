@@ -25,12 +25,12 @@ jobs:
       - name: A clean translation passes
         run: >
           mcq-lint check examples/ja.jsonl --reference examples/en.jsonl
-          --fail-on keyed_option_duplicated,answer_missing,repeated_id,missing
+          --fail-on keyed_option_duplicated,answer_missing,empty_field,option_count_differs,repeated_id,missing,not_in_english
       - name: A broken translation exits with 1
         run: |
           code=0
           mcq-lint check examples/ja-broken.jsonl --reference examples/en.jsonl \
-            --fail-on keyed_option_duplicated,answer_missing,repeated_id,missing || code=$?
+            --fail-on keyed_option_duplicated,answer_missing,empty_field,option_count_differs,repeated_id,missing,not_in_english || code=$?
           test "$code" -eq 1
 
       - run: pip install pytest pyarrow

@@ -130,10 +130,10 @@ def read_jsonl(path: Path) -> list[Item]:
                 continue
             try:
                 items.append(jsonl_item(json.loads(line)))
-            except json.JSONDecodeError:
-                raise InputError(f"{path.name} line {number}: not valid JSON") from None
             except InputError as problem:
                 raise InputError(f"{path.name} line {number}: {problem}") from None
+            except ValueError:
+                raise InputError(f"{path.name} line {number}: not valid JSON") from None
     if not items:
         raise InputError(f"{path.name}: no items")
     return items
@@ -147,10 +147,16 @@ def jsonl_item(row) -> Item:
             raise InputError(f'"{field}" is missing')
     options, answer = row["options"], row["answer"]
     if (not isinstance(options, list) or not 2 <= len(options) <= len(LETTERS)
-            or any(isinstance(option, (list, dict)) for option in options)):
+            or not all(option is None or isinstance(option, str) for option in options)):
         raise InputError(f'"options" must be a list of 2 to {len(LETTERS)} texts')
     if type(answer) is not int:
         raise InputError('"answer" must be a position, where the first option is 0')
+    if type(row["id"]) not in (str, int) or row["id"] == "":
+        raise InputError('"id" must be text or a whole number')
+    for field in ("question", "context"):
+        if not isinstance(row.get(field), (str, type(None))):
+            raise InputError(f'"{field}" must be text')
+    # null counts as empty text, so a gap is listed with the other findings.
     return Item(str(row["id"]), text(row["question"]), tuple(text(o) for o in options), answer,
                 text(row.get("context")))
 

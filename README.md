@@ -19,7 +19,7 @@ Test splits at the revisions listed below:
 | MMLU-ProX | 28 | 329,252 | 321 (152) | 912 |
 | Belebele | 121 | 108,900 | 27 (23) | 43 |
 
-A case is one item in one language. When the keyed option is duplicated, a wrong option reads exactly like the right one.
+A case is one item in one language. When the keyed option is duplicated, a wrong option reads the same as the right one. Six of the Global-MMLU cases, six of the MMMLU cases and one Belebele case differ in spaces or in how an accent is stored; in the others the characters are the same. I have not measured the effect on model scores.
 
 MMMLU rows carry no item id, so row i is compared with row i of the English test split, and the subject must agree. A reorder inside one subject cannot be detected this way and tends to appear as `answer_differs`. None of the 194 MMMLU cases above is on a row whose answer letter differs from English. Without Chinese and Korean, where many rows carry an answer letter that differs from English, the counts are 173 cases, 153 questions and 12 languages.
 
@@ -73,39 +73,42 @@ python scripts/download.py jmmlu
 mcq-lint run jmmlu
 ```
 
-The downloads are about 195 MB (Global-MMLU), 176 MB (MMLU-ProX), 225 MB (Belebele) 129 MB (MMMLU with English MMLU) and 1 MB (JMMLU).
+The downloads are about 195 MB (Global-MMLU), 176 MB (MMLU-ProX), 225 MB (Belebele), 129 MB (MMMLU with English MMLU) and 1 MB (JMMLU). Each file is checked against the SHA-256 that the Hub records for it, or against its size where the Hub records none.
 
 Each run writes `results/<name>/findings.jsonl` (one finding per line, with the English and translated text involved) and `summary.csv` (counts per language).
 
 ## Check your own files
 
-This needs no other package:
+You need Python 3.10 or later and Git, and a virtual environment is the simplest place to install it. The command uses no other package; pip fetches only the build tool.
 
 ```bash
-pip install git+https://github.com/masatonaut/mcq-lint@v0.2.0
+pip install git+https://github.com/masatonaut/mcq-lint@v0.2.1
 mcq-lint check translated.jsonl --reference english.jsonl
 ```
 
-Both files hold one JSON object per line, matched by `id`. `answer` is a position, and the first option is 0. `context` is optional.
+Both files hold one JSON object per line, matched by `id`. `id` is text or a whole number, `answer` is a position (the first option is 0), and the rest is text. `context` is optional. `null` counts as empty text; a number or an object where text belongs is an error.
 
 ```json
 {"id": "sum", "question": "What is 6 + 7?", "options": ["11", "12", "13", "14"], "answer": 2}
 ```
 
-Without `--reference`, the checks that need no source still run.
+Without `--reference`, the checks that need no source still run. With it, two kinds of item cannot be compared option by option, and they get the checks that need no source too:
 
-By default the command only reports. To stop a release, name the checks that should fail it:
+- An id that only the translation has. It is listed as `not_in_english`, and it is not in the count of items compared.
+- An item with more or fewer options than in English. It is listed as `option_count_differs`.
+
+By default the command only reports. To stop a release, name the checks that should fail it. This list covers broken items and files that do not line up. It leaves out `other_options_duplicated`, because the right option is still distinct there:
 
 ```bash
 mcq-lint check translated.jsonl --reference english.jsonl \
-  --fail-on keyed_option_duplicated,answer_missing,repeated_id,missing
+  --fail-on keyed_option_duplicated,answer_missing,empty_field,option_count_differs,repeated_id,missing,not_in_english
 ```
 
 | Exit code | Meaning |
 | ---: | --- |
 | 0 | The checks ran, and nothing named in `--fail-on` was found. |
 | 1 | A check named in `--fail-on` found something. |
-| 2 | The input could not be checked: a malformed line, an empty file, or no id in both files. |
+| 2 | The input could not be checked: a malformed line, an empty file, no id in both files, or an unknown check name. |
 
 The log shows ids and option letters, not the text. The text is in `results/<file name>/findings.jsonl`, next to `run.json` (tool version, SHA-256 of each input, counts). Leave `findings.jsonl` out of public CI artifacts if your data is not public.
 
@@ -115,21 +118,23 @@ The log shows ids and option letters, not the text. The text is in `results/<fil
 
 | Check | What it means |
 | --- | --- |
-| `keyed_option_duplicated` | The keyed option reads the same as another option, and the two differ in English by more than case or punctuation. |
-| `other_options_duplicated` | Two other options read the same, under the same condition. |
-| `answer_missing` | The answer is not one of the options. |
+| `keyed_option_duplicated` * | The keyed option reads the same as another option, and the two differ in English by more than case or punctuation. |
+| `other_options_duplicated` * | Two other options read the same, under the same condition. |
+| `answer_missing` * | The answer is not one of the options. |
 | `answer_differs` | The answer key differs from English. |
 | `option_count_differs` | The item has more or fewer options than in English. |
-| `empty_field` | A question, option or passage is empty where English has text. |
-| `replacement_character` | U+FFFD appears where English has none. |
+| `empty_field` * | A question, option or passage is empty where English has text. |
+| `replacement_character` * | U+FFFD appears where English has none. |
 | `question_in_english` | A question of eight or more English words, without code or equations, is unchanged. |
 | `keyed_option_duplicated_in_english` | The English item already has the keyed option twice. |
-| `repeated_id` | An id is used twice. The first item is the one checked. |
+| `repeated_id` * | An id is used twice. The first item is the one checked. |
 | `missing`, `not_in_english` | An id is only in the English file, or only in the translation. |
+
+\* These also run without an English source. Then any repeated text, empty question or option, or U+FFFD is a finding, since there is no English to compare with.
 
 The keyed option is the one named by the translated item, since that is what a model is scored with. A finding also gives the English key, because the two can differ when a translation reorders its options.
 
-"Reads the same" means equal after Unicode NFKC and collapsing spaces. Case is kept, since `AA` and `aa` can be different answers. Each finding says how close the texts are:
+"Reads the same" means equal after Unicode NFKC and collapsing spaces. Case is kept, since `AA` and `aa` can be different answers. Each finding says how close the closest pair is. For `keyed_option_duplicated`, only pairs with the keyed option count:
 
 | `match` | Meaning |
 | --- | --- |
@@ -142,8 +147,8 @@ None of the keyed duplicates in the table above is `folded`.
 ## Limits
 
 - The counts are a lower bound. English options that differ only in case, punctuation or characters outside a to z are skipped.
-- Some pairs come from differences a language cannot easily express, such as word order or near synonyms. The item still cannot be answered as written.
-- Options are compared with English by position. If a translation reorders them, `answer_differs` usually shows it, and the English text beside a finding may belong to another option.
+- Some pairs come from differences a language cannot easily express, such as word order or near synonyms. The option text alone still does not tell the keyed option from its duplicate.
+- Options are compared with English by position, so the tool cannot confirm that a reordered item is right. If a translation reorders them, `answer_differs` usually shows it, and the English text beside a finding may belong to another option.
 - The checks do not judge meaning. A wrong translation that stays distinct is not found.
 
 ## Data and licences

@@ -1,11 +1,11 @@
-from mcqlint.checks import Item, check_item, duplicated_pairs, keyed_duplicate_in_source
+from mcqlint.checks import Item, check_alone, check_item, check_source, duplicated_pairs
 
 ENGLISH = Item("1", "Which switch turns the machine off?",
                ("On Switch", "Power Meter", "Fuse", "Off Switch"), 3)
 
 
 def names(english: Item, translated: Item) -> list[str]:
-    return [name for name, _ in check_item(english, translated)]
+    return [found.check for found in check_item(english, translated)]
 
 
 def translated(*options: str, answer: int = 3, question: str = "機械を止めるスイッチは？") -> Item:
@@ -14,7 +14,7 @@ def translated(*options: str, answer: int = 3, question: str = "機械を止め�
 
 def test_two_different_options_with_one_translation():
     item = translated("オンスイッチ", "電力計", "ヒューズ", "オンスイッチ")
-    assert check_item(ENGLISH, item) == [("keyed_option_duplicated", [0, 3])]
+    assert check_item(ENGLISH, item) == [("keyed_option_duplicated", [0, 3], "exact")]
 
 
 def test_full_width_and_spacing_do_not_hide_a_duplicate():
@@ -24,7 +24,7 @@ def test_full_width_and_spacing_do_not_hide_a_duplicate():
 
 def test_duplicate_between_wrong_options_is_reported_separately():
     item = translated("電力計", "電力計", "ヒューズ", "オフスイッチ")
-    assert check_item(ENGLISH, item) == [("other_options_duplicated", [0, 1])]
+    assert check_item(ENGLISH, item) == [("other_options_duplicated", [0, 1], "exact")]
 
 
 def test_case_is_kept():
@@ -39,8 +39,10 @@ def test_options_already_equal_in_english_are_not_blamed_on_the_translation():
 
 
 def test_source_duplicate():
-    assert keyed_duplicate_in_source(Item("4", "?", ("2", "2", "3", "4"), 1)) == [0, 1]
-    assert keyed_duplicate_in_source(ENGLISH) == []
+    assert check_source(Item("4", "?", ("2", "2", "3", "4"), 1)) == [
+        ("keyed_option_duplicated_in_english", [0, 1], "exact")]
+    assert check_source(Item("4", "?", ("2", "2", "3", "4"), 2)) == []
+    assert check_source(ENGLISH) == []
 
 
 def test_answer_key_empty_field_and_broken_encoding():
@@ -64,9 +66,42 @@ def test_untranslated_question_needs_a_long_english_sentence():
 
 
 def test_without_a_source_identical_options_are_reported_and_case_is_kept():
-    from mcqlint.checks import check_alone
-
     item = Item("s/1", "q", ("BB", "Bb", " BB ", "bb"), 0)
-    assert check_alone(item) == [("keyed_option_duplicated", [0, 2])]
-    assert check_alone(Item("s/2", "q", ("x", "y", "y", "z"), 0)) == [("other_options_duplicated", [1, 2])]
-    assert check_alone(Item("s/3", "q", ("a", "b", "c", "d"), -1)) == [("answer_missing", [])]
+    assert check_alone(item) == [("keyed_option_duplicated", [0, 2], "spacing")]
+    assert check_alone(Item("s/2", "q", ("x", "y", "y", "z"), 0)) == [("other_options_duplicated", [1, 2], "exact")]
+    assert check_alone(Item("s/3", "q", ("a", "b", "c", "d"), -1)) == [("answer_missing", [], "")]
+
+
+THREE = Item("7", "Which one?", ("one", "two", "three"), 0)
+
+
+def both_ways(*options: str, answer: int = 0) -> list:
+    """The same finding is expected with and without the English item."""
+    item = Item("7", "どれ？", options, answer)
+    assert check_item(THREE, item) == check_alone(item)
+    return check_alone(item)
+
+
+def test_two_wrong_options_do_not_decide_how_close_the_keyed_option_is():
+    assert both_ways("x\u00b2", "x2", "x2") == [
+        ("keyed_option_duplicated", [0, 1, 2], "folded"), ("other_options_duplicated", [1, 2], "exact")]
+
+
+def test_one_finding_when_the_keyed_option_and_two_others_are_the_same():
+    assert both_ways("x2", "x2", "x2") == [("keyed_option_duplicated", [0, 1, 2], "exact")]
+    assert both_ways("x2", " x2 ", " x2 ") == [("keyed_option_duplicated", [0, 1, 2], "spacing")]
+    assert both_ways("x\u00b2", "x2", "\uff582") == [("keyed_option_duplicated", [0, 1, 2], "folded")]
+
+
+def test_only_pairs_that_differ_in_english_count():
+    # A and C are the same in English up to case, so only A = B and B = C are findings.
+    english = Item("8", "Pick one.", ("Yes", "No", "yes"), 0)
+    assert check_item(english, Item("8", "一つ選ぶ。", ("はい", "はい", "はい"), 0)) == [
+        ("keyed_option_duplicated", [0, 1], "exact"), ("other_options_duplicated", [1, 2], "exact")]
+
+
+def test_with_another_number_of_options_the_item_is_still_checked():
+    assert check_item(THREE, Item("7", "どれ？", ("一", "二", "三", ""), 0)) == [
+        ("option_count_differs", [], ""), ("empty_field", [3], "")]
+    assert check_item(THREE, Item("7", "どれ？", ("一", "二", "三", "一"), 0)) == [
+        ("keyed_option_duplicated", [0, 3], "exact"), ("option_count_differs", [], "")]

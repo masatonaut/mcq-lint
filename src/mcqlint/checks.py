@@ -8,6 +8,7 @@ differs, a field is empty). It is not a judgement of translation quality.
 import re
 import unicodedata
 from dataclasses import dataclass
+from typing import NamedTuple
 
 CHECKS = (
     "keyed_option_duplicated",
@@ -29,6 +30,9 @@ ALONE_CHECKS = (
     "replacement_character",
 )
 
+# A finding about the English item, not about a translation.
+SOURCE_CHECK = "keyed_option_duplicated_in_english"
+
 # Code and equations often stay the same in every language.
 CODE_OR_MATH = re.compile(r"\\[a-zA-Z]+|←|[{};=]|\w\(")
 
@@ -42,24 +46,30 @@ class Item:
     context: str = ""  # reading passage, when the benchmark has one
 
 
+class Found(NamedTuple):
+    check: str
+    options: list[int]  # positions involved, empty when the finding is about the whole item
+    match: str = ""  # for duplicates: how close the texts are, one of CLOSENESS
+
+
 def normalize(text: str) -> str:
     """NFKC and single spaces. Case is kept, because AA and aa can differ."""
     return " ".join(unicodedata.normalize("NFKC", text).split())
 
 
-def match(texts: list[str]) -> str:
-    """How close the closest two of these texts are, given that they read the same.
+CLOSENESS = ("exact", "spacing", "folded")  # closest first
+
+
+def match(a: str, b: str) -> str:
+    """How close two texts are, given that they read the same.
 
     "exact": the same characters. "spacing": the same letters, with other spaces
     or another encoding of an accent. "folded": the same only after NFKC, which
     also turns x\u00b2 into x2, so the two can differ in meaning.
     """
-    def repeats(values: list[str]) -> bool:
-        return len(set(values)) < len(values)
-
-    if repeats(texts):
+    if a == b:
         return "exact"
-    if repeats([" ".join(unicodedata.normalize("NFC", text).split()) for text in texts]):
+    if " ".join(unicodedata.normalize("NFC", a).split()) == " ".join(unicodedata.normalize("NFC", b).split()):
         return "spacing"
     return "folded"
 
@@ -69,22 +79,52 @@ def loose(text: str) -> str:
     return re.sub(r"[^a-z0-9<>=+\-*/^]", "", unicodedata.normalize("NFKC", text).lower())
 
 
+def repeated_pairs(item: Item) -> list[tuple[int, int]]:
+    """Option positions that read the same."""
+    shown = [normalize(option) for option in item.options]
+    return [(i, j) for i in range(len(shown)) for j in range(i + 1, len(shown))
+            if shown[i] and shown[i] == shown[j]]
+
+
 def duplicated_pairs(english: Item, translated: Item) -> list[tuple[int, int]]:
     """Option positions that differ in English and read the same in the translation.
 
     English options that differ only in case, punctuation or characters outside
-    a-z are skipped, so the result is a lower bound.
+    a-z are skipped, so the result is a lower bound. When the two items have a
+    different number of options, positions do not line up and nothing is skipped.
     """
-    if len(english.options) != len(translated.options):
-        return []
-    shown = [normalize(option) for option in translated.options]
+    pairs = repeated_pairs(translated)
+    if not pairs or len(english.options) != len(translated.options):
+        return pairs
     source = [loose(option) for option in english.options]
-    return [
-        (i, j)
-        for i in range(len(shown))
-        for j in range(i + 1, len(shown))
-        if shown[i] and shown[i] == shown[j] and source[i] != source[j]
-    ]
+    return [(i, j) for i, j in pairs if source[i] != source[j]]
+
+
+def duplicates(item: Item, pairs: list[tuple[int, int]]) -> list[Found]:
+    """Sort repeated options into those that involve the keyed option and the rest.
+
+    How close the keyed option is to another is decided by the pairs it is in.
+    When A, B and C read the same and A is the key, that is one finding. If A
+    matches only after folding, B and C are also reported on their own, because a
+    folded finding never fails a run.
+    """
+    def closeness(pair: tuple[int, int]) -> str:
+        return match(item.options[pair[0]], item.options[pair[1]])
+
+    def finding(check: str, some: list[tuple[int, int]]) -> Found:
+        return Found(check, sorted({i for pair in some for i in pair}),
+                     min(map(closeness, some), key=CLOSENESS.index))
+
+    found = []
+    others = [pair for pair in pairs if item.answer not in pair]
+    if keyed := [pair for pair in pairs if item.answer in pair]:
+        found.append(finding("keyed_option_duplicated", keyed))
+        _, group, close = found[0]
+        others = [pair for pair in others if not set(pair) <= set(group)
+                  or (close == "folded" and closeness(pair) != "folded")]
+    if others:
+        found.append(finding("other_options_duplicated", others))
+    return found
 
 
 def left_in_english(english: Item, translated: Item) -> bool:
@@ -96,74 +136,52 @@ def left_in_english(english: Item, translated: Item) -> bool:
     return normalize(english.question) == normalize(translated.question)
 
 
-def check_item(english: Item, translated: Item) -> list[tuple[str, list[int]]]:
-    """(check name, option positions involved) for every check the item fails.
+def check_item(english: Item, translated: Item) -> list[Found]:
+    """Every check the item fails.
 
     "Keyed" means the key of the translated item, the one a model is scored with.
     """
-    found: list[tuple[str, list[int]]] = []
-    pairs = duplicated_pairs(english, translated)
-    keyed = {i for pair in pairs if translated.answer in pair for i in pair}
-    if keyed:
-        found.append(("keyed_option_duplicated", sorted(keyed)))
-    others = {i for pair in pairs if translated.answer not in pair for i in pair} - keyed
-    if others:
-        found.append(("other_options_duplicated", sorted(others)))
-
+    found = duplicates(translated, duplicated_pairs(english, translated))
     if not 0 <= translated.answer < len(translated.options):
-        found.append(("answer_missing", []))
+        found.append(Found("answer_missing", []))
     elif translated.answer != english.answer:
-        found.append(("answer_differs", []))
-    if len(translated.options) != len(english.options):
-        found.append(("option_count_differs", []))
+        found.append(Found("answer_differs", []))
 
-    empty = [i for i, (a, b) in enumerate(zip(english.options, translated.options))
-             if a.strip() and not b.strip()]
+    if len(translated.options) == len(english.options):
+        empty = [i for i, (a, b) in enumerate(zip(english.options, translated.options))
+                 if a.strip() and not b.strip()]
+    else:
+        found.append(Found("option_count_differs", []))
+        empty = [i for i, option in enumerate(translated.options) if not option.strip()]
     if empty or any(a.strip() and not b.strip() for a, b in
                     ((english.question, translated.question), (english.context, translated.context))):
-        found.append(("empty_field", empty))
+        found.append(Found("empty_field", empty))
 
     def fields(item: Item) -> str:
         return "".join((item.question, item.context, *item.options))
 
     if "�" in fields(translated) and "�" not in fields(english):
-        found.append(("replacement_character", []))
+        found.append(Found("replacement_character", []))
     if left_in_english(english, translated):
-        found.append(("question_in_english", []))
+        found.append(Found("question_in_english", []))
     return found
 
 
-def shown_twice(item: Item) -> list[tuple[int, int]]:
-    """Option positions that read the same, when there is no source to compare with."""
-    shown = [normalize(option) for option in item.options]
-    return [(i, j) for i in range(len(shown)) for j in range(i + 1, len(shown))
-            if shown[i] and shown[i] == shown[j]]
-
-
-def check_alone(item: Item) -> list[tuple[str, list[int]]]:
-    """The checks that need only the item itself. Same result shape as check_item."""
-    found: list[tuple[str, list[int]]] = []
-    pairs = shown_twice(item)
-    keyed = {i for pair in pairs if item.answer in pair for i in pair}
-    if keyed:
-        found.append(("keyed_option_duplicated", sorted(keyed)))
-    others = {i for pair in pairs if item.answer not in pair for i in pair} - keyed
-    if others:
-        found.append(("other_options_duplicated", sorted(others)))
+def check_alone(item: Item) -> list[Found]:
+    """The checks that need only the item itself."""
+    found = duplicates(item, repeated_pairs(item))
     if not 0 <= item.answer < len(item.options):
-        found.append(("answer_missing", []))
+        found.append(Found("answer_missing", []))
     empty = [i for i, option in enumerate(item.options) if not option.strip()]
     if empty or not item.question.strip():
-        found.append(("empty_field", empty))
+        found.append(Found("empty_field", empty))
     if "\ufffd" in "".join((item.question, item.context, *item.options)):
-        found.append(("replacement_character", []))
+        found.append(Found("replacement_character", []))
     return found
 
 
-def keyed_duplicate_in_source(english: Item) -> list[int]:
-    """Positions that read the same as the keyed option in the English item itself."""
-    if not 0 <= english.answer < len(english.options):
-        return []
-    shown = [normalize(option) for option in english.options]
-    same = [i for i, text in enumerate(shown) if text == shown[english.answer]]
-    return same if len(same) > 1 else []
+def check_source(english: Item) -> list[Found]:
+    """The keyed option already appears twice in the English item itself."""
+    return [Found(SOURCE_CHECK, options, close)
+            for check, options, close in duplicates(english, repeated_pairs(english))
+            if check == "keyed_option_duplicated"]

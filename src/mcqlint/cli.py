@@ -14,14 +14,14 @@ import csv
 import hashlib
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 from . import __version__, datasets
-from .checks import (ALONE_CHECKS, CHECKS, Item, check_alone, check_item, keyed_duplicate_in_source,
-                     match)
+from .checks import (ALONE_CHECKS, CHECKS, SOURCE_CHECK, Found, Item, check_alone, check_item,
+                     check_source)
 from .datasets import InputError
 
-SOURCE_CHECK = "keyed_option_duplicated_in_english"
 # Findings about ids. The check command lists them; run only counts them.
 ID_CHECKS = ("repeated_id", "missing", "not_in_english")
 SCHEMA = 1  # of findings.jsonl and run.json; goes up when a field changes meaning
@@ -39,35 +39,33 @@ def key_letter(item: Item) -> str:
     return datasets.LETTERS[item.answer] if 0 <= item.answer < len(item.options) else ""
 
 
-def how_alike(check: str, item: Item, positions: list[int]) -> dict:
-    return {"match": match([item.options[i] for i in positions])} if "duplicated" in check else {}
+def record(language: str, found: Found, english: Item | None, translated: Item) -> dict:
+    """One line of findings.jsonl. English is None for an id that only the translation has."""
+    def shown(item: Item | None) -> list[str]:
+        if item is None:
+            return []
+        if found.options:
+            return [item.options[i] for i in found.options if i < len(item.options)]
+        return [item.question]
 
-
-def record(language: str, check: str, english: Item, translated: Item, positions: list[int]) -> dict:
-    out = {"language": language, "id": english.id, "check": check,
-           "options": [datasets.LETTERS[i] for i in positions],
-           "key": key_letter(translated), "english_key": key_letter(english),
-           **how_alike(check, translated, positions)}
-    if positions:
-        out["english"] = [english.options[i] for i in positions]
-        out["translation"] = [translated.options[i] for i in positions if i < len(translated.options)]
-    else:
-        out["english"] = [english.question]
-        out["translation"] = [translated.question]
-    return out
+    return {"language": language, "id": translated.id, "check": found.check,
+            "options": [datasets.LETTERS[i] for i in found.options],
+            "key": key_letter(translated), "english_key": key_letter(english) if english else "",
+            **({"match": found.match} if found.match else {}),
+            "english": shown(english), "translation": shown(translated)}
 
 
 def compare(language: str, english: dict[str, Item], items: list[Item]) -> tuple[list[dict], dict]:
+    """Compare items by id. An item with no English source gets the checks that need none."""
     translated, repeated = by_id(items)
     findings = []
-    counts = dict.fromkeys(CHECKS, 0)
     for item_id, source in english.items():
-        other = translated.get(item_id)
-        if other is None:
-            continue
-        for check, positions in check_item(source, other):
-            counts[check] += 1
-            findings.append(record(language, check, source, other, positions))
+        if other := translated.get(item_id):
+            findings += [record(language, found, source, other) for found in check_item(source, other)]
+    for item_id, other in translated.items():
+        if item_id not in english:
+            findings += [record(language, found, None, other) for found in check_alone(other)]
+    counts = dict.fromkeys(CHECKS, 0) | Counter(finding["check"] for finding in findings)
     counts |= {"language": language, "items": len(english.keys() & translated.keys()),
                "missing": len(english.keys() - translated.keys()),
                "not_in_english": len(translated.keys() - english.keys()), "repeated_id": repeated}
@@ -79,12 +77,12 @@ def alone(name: str, items: list[Item], out: Path) -> tuple[list[dict], dict]:
     findings = []
     counts = dict.fromkeys(ALONE_CHECKS, 0)
     for item in items:
-        for check, positions in check_alone(item):
+        for check, positions, close in check_alone(item):
             counts[check] += 1
             findings.append({
                 "id": item.id, "check": check,
                 "options": [datasets.LETTERS[i] for i in positions],
-                "key": key_letter(item), **how_alike(check, item, positions),
+                "key": key_letter(item), **({"match": close} if close else {}),
                 "text": [item.options[i] for i in positions] or [item.question],
             })
     write(out / name, findings, [counts | {"items": len(items)}], ["items", *ALONE_CHECKS])
@@ -122,8 +120,8 @@ def report(name: str, findings: list[dict], rows: list[dict]) -> None:
 def run(name: str, raw: Path, out: Path, languages: list[str] | None) -> None:
     reference, others = datasets.load(name, raw)
     english, repeated = by_id(reference)
-    findings = [record(datasets.BENCHMARKS[name].reference, SOURCE_CHECK, item, item, positions)
-                for item in english.values() if (positions := keyed_duplicate_in_source(item))]
+    findings = [record(datasets.BENCHMARKS[name].reference, found, item, item)
+                for item in english.values() for found in check_source(item)]
     rows = []
     for language, read in others:
         if languages and language not in languages:
@@ -193,10 +191,11 @@ def check_file(path: Path, reference: Path | None, fail_on: str, out: Path) -> i
         findings, counts = compare(name, source, items)
         if not counts["items"]:
             raise InputError(f"no id is in both {path.name} and {reference.name}; nothing was compared")
-        findings += [record("en", SOURCE_CHECK, item, item, positions)
-                     for item in source.values() if (positions := keyed_duplicate_in_source(item))]
+        findings += [record("en", found, item, item) for item in source.values() for found in check_source(item)]
         counts["repeated_id"] = repeated
         report(name, findings, [counts])
+        if counts["not_in_english"]:
+            print(f"  {counts['not_in_english']} not in English: only the checks that need no source were run")
     else:
         findings, counts = alone(name, items, out)
         counts["repeated_id"] = repeated
@@ -236,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
             alone(args.benchmark, read(args.raw / file), args.out)
         else:
             run(args.benchmark, args.raw, args.out, args.languages)
-    except (InputError, OSError, UnicodeDecodeError) as problem:
+    except (InputError, OSError, UnicodeError) as problem:
         print(f"mcq-lint: {problem}", file=sys.stderr)
         return 2
     return 0
