@@ -4,6 +4,8 @@ Mechanical checks for translated multiple-choice benchmarks.
 
 Each translated item is compared with the English item it came from. A finding is a fact about the text (two options read the same, a field is empty), not a judgement of translation quality. Where a benchmark carries no English ids, the checks that need only the item itself still run.
 
+You can also run it on your own files, for example [before you publish a translation](#check-your-own-files).
+
 ## Results
 
 Global-MMLU, `moral_scenarios`: in Kyrgyz, all 895 items have four identical options. In Lithuanian, all 895 items have identical options A and C, and A or C is the answer in 434 of them. English has four different options. lm-eval's `global_mmlu_full_ky_moral_scenarios` and `global_mmlu_full_lt_moral_scenarios` show these options and score the letter.
@@ -20,6 +22,8 @@ Test splits at the revisions listed below:
 A case is one item in one language. When the keyed option is duplicated, a wrong option reads exactly like the right one.
 
 MMMLU rows carry no item id, so row i is compared with row i of the English test split, and the subject must agree. A reorder inside one subject cannot be detected this way and tends to appear as `answer_differs`. None of the 194 MMMLU cases above is on a row whose answer letter differs from English. Without Chinese and Korean, where many rows carry an answer letter that differs from English, the counts are 173 cases, 153 questions and 12 languages.
+
+[ChoiceAudit](https://github.com/ArtificialZeng/AI-Benchmark-Audits/blob/main/studies/ChoiceAudit/README.md) counted duplicates of the keyed option in the same MMMLU revision before I did and reports 244. It counts every exact duplicate, including pairs that are already the same in English, which are left out here. The two lists share 188 cases. Its other 56 are 55 pairs that are the same in English and one that differs there only in case or punctuation. The 6 cases found only here differ in spaces or in how an accent is stored.
 
 In ten languages, Global-MMLU's test rows are identical to MMMLU's (question, options and key), so all 150 MMMLU cases in those languages are also in Global-MMLU. I reported the MMMLU cases on its [dataset page](https://huggingface.co/datasets/openai/MMMLU/discussions/19).
 
@@ -60,7 +64,7 @@ In one, `high_school_mathematics` row 79, all four options read `上午12时00�
 Python 3.10 or later.
 
 ```bash
-pip install .
+pip install ".[benchmarks]"
 python scripts/download.py global-mmlu
 mcq-lint run global-mmlu
 mcq-lint show global-mmlu ky moral_scenarios/test/854
@@ -71,15 +75,41 @@ mcq-lint run jmmlu
 
 The downloads are about 195 MB (Global-MMLU), 176 MB (MMLU-ProX), 225 MB (Belebele) 129 MB (MMMLU with English MMLU) and 1 MB (JMMLU).
 
-To check your own translation, give one JSON object per line (`id`, `question`, `options`, `answer` as a position starting at 0, and optionally `context`) for both the translation and the English source:
+Each run writes `results/<name>/findings.jsonl` (one finding per line, with the English and translated text involved) and `summary.csv` (counts per language).
+
+## Check your own files
+
+This needs no other package:
 
 ```bash
+pip install git+https://github.com/masatonaut/mcq-lint@v0.2.0
 mcq-lint check translated.jsonl --reference english.jsonl
 ```
 
-Without `--reference`, only the checks that need no source run: duplicated options, a missing answer, empty fields and broken characters.
+Both files hold one JSON object per line, matched by `id`. `answer` is a position, and the first option is 0. `context` is optional.
 
-Each run writes `results/<name>/findings.jsonl` (one finding per line, with the English and translated text involved) and `summary.csv` (counts per language).
+```json
+{"id": "sum", "question": "What is 6 + 7?", "options": ["11", "12", "13", "14"], "answer": 2}
+```
+
+Without `--reference`, the checks that need no source still run.
+
+By default the command only reports. To stop a release, name the checks that should fail it:
+
+```bash
+mcq-lint check translated.jsonl --reference english.jsonl \
+  --fail-on keyed_option_duplicated,answer_missing,repeated_id,missing
+```
+
+| Exit code | Meaning |
+| ---: | --- |
+| 0 | The checks ran, and nothing named in `--fail-on` was found. |
+| 1 | A check named in `--fail-on` found something. |
+| 2 | The input could not be checked: a malformed line, an empty file, or no id in both files. |
+
+The log shows ids and option letters, not the text. The text is in `results/<file name>/findings.jsonl`, next to `run.json` (tool version, SHA-256 of each input, counts). Leave `findings.jsonl` out of public CI artifacts if your data is not public.
+
+[examples/](examples) has a small English file, a clean translation and a broken one. [This repository's workflow](.github/workflows/check.yml) runs all three on GitHub Actions. In your own workflow, the two commands above are enough.
 
 ## Checks
 
@@ -87,21 +117,33 @@ Each run writes `results/<name>/findings.jsonl` (one finding per line, with the 
 | --- | --- |
 | `keyed_option_duplicated` | The keyed option reads the same as another option, and the two differ in English by more than case or punctuation. |
 | `other_options_duplicated` | Two other options read the same, under the same condition. |
+| `answer_missing` | The answer is not one of the options. |
 | `answer_differs` | The answer key differs from English. |
 | `option_count_differs` | The item has more or fewer options than in English. |
 | `empty_field` | A question, option or passage is empty where English has text. |
 | `replacement_character` | U+FFFD appears where English has none. |
 | `question_in_english` | A question of eight or more English words, without code or equations, is unchanged. |
 | `keyed_option_duplicated_in_english` | The English item already has the keyed option twice. |
-| `answer_missing` | Without a source only: the answer is not one of the options. |
+| `repeated_id` | An id is used twice. The first item is the one checked. |
+| `missing`, `not_in_english` | An id is only in the English file, or only in the translation. |
 
-"Reads the same" means equal after Unicode NFKC and collapsing spaces. Case is kept, since `AA` and `aa` can be different answers.
+The keyed option is the one named by the translated item, since that is what a model is scored with. A finding also gives the English key, because the two can differ when a translation reorders its options.
+
+"Reads the same" means equal after Unicode NFKC and collapsing spaces. Case is kept, since `AA` and `aa` can be different answers. Each finding says how close the texts are:
+
+| `match` | Meaning |
+| --- | --- |
+| `exact` | The same characters. |
+| `spacing` | The same letters, with other spaces or another encoding of an accent. |
+| `folded` | The same only after NFKC, such as full-width `Ａ` and `A`, or `x²` and `x2`. These can differ in meaning, so they are reported but never fail a run. |
+
+None of the keyed duplicates in the table above is `folded`.
 
 ## Limits
 
 - The counts are a lower bound. English options that differ only in case, punctuation or characters outside a to z are skipped.
 - Some pairs come from differences a language cannot easily express, such as word order or near synonyms. The item still cannot be answered as written.
-- NFKC also folds full-width forms and superscripts, so `x²` and `x2` read the same. Without a source, check a flagged math pair by eye.
+- Options are compared with English by position. If a translation reorders them, `answer_differs` usually shows it, and the English text beside a finding may belong to another option.
 - The checks do not judge meaning. A wrong translation that stays distinct is not found.
 
 ## Data and licences

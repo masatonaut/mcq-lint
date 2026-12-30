@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import string
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -10,8 +11,12 @@ from pathlib import Path
 
 from .checks import Item
 
-LETTERS = "ABCDEFGHIJ"
+LETTERS = string.ascii_uppercase
 OPTIONS = ("A", "B", "C", "D")
+
+
+class InputError(ValueError):
+    """The input cannot be checked. The message says where and why."""
 
 
 def key_position(letter: str) -> int:
@@ -25,7 +30,10 @@ def text(value) -> str:
 
 
 def parquet_rows(path: Path) -> list[dict]:
-    import pyarrow.parquet as pq  # only the parquet benchmarks need it
+    try:
+        import pyarrow.parquet as pq  # only the parquet benchmarks need it
+    except ModuleNotFoundError:
+        raise InputError('this benchmark needs pyarrow: pip install ".[benchmarks]"') from None
 
     return pq.read_table(path).to_pylist()
 
@@ -117,13 +125,34 @@ def read_jsonl(path: Path) -> list[Item]:
     """One object per line: id, question, options (list), answer (position), context (optional)."""
     items = []
     with path.open(encoding="utf-8") as handle:
-        for line in handle:
-            if line.strip():
-                row = json.loads(line)
-                items.append(Item(str(row["id"]), text(row["question"]),
-                                  tuple(text(o) for o in row["options"]), int(row["answer"]),
-                                  text(row.get("context"))))
+        for number, line in enumerate(handle, 1):
+            if not line.strip():
+                continue
+            try:
+                items.append(jsonl_item(json.loads(line)))
+            except json.JSONDecodeError:
+                raise InputError(f"{path.name} line {number}: not valid JSON") from None
+            except InputError as problem:
+                raise InputError(f"{path.name} line {number}: {problem}") from None
+    if not items:
+        raise InputError(f"{path.name}: no items")
     return items
+
+
+def jsonl_item(row) -> Item:
+    if not isinstance(row, dict):
+        raise InputError("expected an object")
+    for field in ("id", "question", "options", "answer"):
+        if field not in row:
+            raise InputError(f'"{field}" is missing')
+    options, answer = row["options"], row["answer"]
+    if (not isinstance(options, list) or not 2 <= len(options) <= len(LETTERS)
+            or any(isinstance(option, (list, dict)) for option in options)):
+        raise InputError(f'"options" must be a list of 2 to {len(LETTERS)} texts')
+    if type(answer) is not int:
+        raise InputError('"answer" must be a position, where the first option is 0')
+    return Item(str(row["id"]), text(row["question"]), tuple(text(o) for o in options), answer,
+                text(row.get("context")))
 
 
 @dataclass(frozen=True)
@@ -152,7 +181,7 @@ def load(name: str, raw: Path):
     root = raw / name
     paths = {bench.language(p): p for p in sorted(root.glob(bench.pattern))}
     if not paths:
-        raise FileNotFoundError(f"no files under {root}; run scripts/download.py {name}")
+        raise InputError(f"no files under {root}; run scripts/download.py {name}")
     if name == "mmmlu":
         english = read_mmlu_english(root / "all" / "test-00000-of-00001.parquet")
         return english, [(lang, lambda p=p: read_mmmlu(p, english)) for lang, p in paths.items()]

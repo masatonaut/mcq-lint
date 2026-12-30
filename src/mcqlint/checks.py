@@ -12,6 +12,7 @@ from dataclasses import dataclass
 CHECKS = (
     "keyed_option_duplicated",
     "other_options_duplicated",
+    "answer_missing",
     "answer_differs",
     "option_count_differs",
     "empty_field",
@@ -44,6 +45,23 @@ class Item:
 def normalize(text: str) -> str:
     """NFKC and single spaces. Case is kept, because AA and aa can differ."""
     return " ".join(unicodedata.normalize("NFKC", text).split())
+
+
+def match(texts: list[str]) -> str:
+    """How close the closest two of these texts are, given that they read the same.
+
+    "exact": the same characters. "spacing": the same letters, with other spaces
+    or another encoding of an accent. "folded": the same only after NFKC, which
+    also turns x\u00b2 into x2, so the two can differ in meaning.
+    """
+    def repeats(values: list[str]) -> bool:
+        return len(set(values)) < len(values)
+
+    if repeats(texts):
+        return "exact"
+    if repeats([" ".join(unicodedata.normalize("NFC", text).split()) for text in texts]):
+        return "spacing"
+    return "folded"
 
 
 def loose(text: str) -> str:
@@ -79,17 +97,22 @@ def left_in_english(english: Item, translated: Item) -> bool:
 
 
 def check_item(english: Item, translated: Item) -> list[tuple[str, list[int]]]:
-    """(check name, option positions involved) for every check the item fails."""
+    """(check name, option positions involved) for every check the item fails.
+
+    "Keyed" means the key of the translated item, the one a model is scored with.
+    """
     found: list[tuple[str, list[int]]] = []
     pairs = duplicated_pairs(english, translated)
-    keyed = {i for pair in pairs if english.answer in pair for i in pair}
+    keyed = {i for pair in pairs if translated.answer in pair for i in pair}
     if keyed:
         found.append(("keyed_option_duplicated", sorted(keyed)))
-    others = {i for pair in pairs if english.answer not in pair for i in pair} - keyed
+    others = {i for pair in pairs if translated.answer not in pair for i in pair} - keyed
     if others:
         found.append(("other_options_duplicated", sorted(others)))
 
-    if translated.answer != english.answer:
+    if not 0 <= translated.answer < len(translated.options):
+        found.append(("answer_missing", []))
+    elif translated.answer != english.answer:
         found.append(("answer_differs", []))
     if len(translated.options) != len(english.options):
         found.append(("option_count_differs", []))

@@ -27,8 +27,9 @@ def test_check_command_reports_and_writes_findings(tmp_path, capsys):
     printed = capsys.readouterr().out
     assert "keyed option duplicated: 1 item-language cases" in printed
     assert "missing: 1" in printed
-    [finding] = [json.loads(line) for line in
+    missing, finding = [json.loads(line) for line in
                  (tmp_path / "results" / "ja" / "findings.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert (missing["check"], missing["id"]) == ("missing", "q2")
     assert finding["id"] == "q1"
     assert finding["options"] == ["A", "B"]
     assert finding["translation"] == ["オンスイッチ", "オンスイッチ"]

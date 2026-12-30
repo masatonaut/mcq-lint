@@ -49,7 +49,8 @@ def test_answer_key_empty_field_and_broken_encoding():
 
 
 def test_option_count():
-    assert names(ENGLISH, translated("オン", "電力計", "オフ", answer=3)) == ["option_count_differs"]
+    assert names(ENGLISH, translated("オン", "電力計", "オフ", answer=2)) == ["answer_differs", "option_count_differs"]
+    assert names(ENGLISH, translated("オン", "電力計", "オフ", answer=3)) == ["answer_missing", "option_count_differs"]
 
 
 def test_untranslated_question_needs_a_long_english_sentence():
